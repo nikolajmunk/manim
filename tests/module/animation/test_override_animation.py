@@ -98,6 +98,7 @@ def test_differently_named_subclass_override():
 
 
 def test_multi_animation_override_exception():
+    previous_registrations = dict(AnimationA1._animation_override_dispatcher.registry)
     with pytest.raises(MultiAnimationOverrideException):
 
         class MobjectWithDuplicateOverrides(Mobject):
@@ -108,6 +109,10 @@ def test_multi_animation_override_exception():
             @override_animation(AnimationA1)
             def second(self):
                 pass
+
+    assert dict(AnimationA1._animation_override_dispatcher.registry) == (
+        previous_registrations
+    )
 
 
 def test_multiple_inherited_overrides_follow_mro():
@@ -134,7 +139,7 @@ def test_multiple_inherited_overrides_follow_mro():
     assert ExampleAnimation(SecondThenFirst()) == "second"
 
 
-def test_mixin_and_mobject_overrides_follow_mro():
+def test_plain_mixin_override_does_not_replace_mobject_override():
     class ExampleAnimation(Animation):
         pass
 
@@ -154,7 +159,7 @@ def test_mixin_and_mobject_overrides_follow_mro():
     class BaseFirst(BaseMobject, OverrideMixin):
         pass
 
-    assert ExampleAnimation(MixinFirst()) == "mixin"
+    assert ExampleAnimation(MixinFirst()) == "base"
     assert ExampleAnimation(BaseFirst()) == "base"
 
 
@@ -348,7 +353,7 @@ def test_programmatic_override_inherits_and_detects_duplicates():
         ParentMobject.add_animation_override(ExampleAnimation, override)
 
 
-def test_decorated_override_in_mixin():
+def test_decorated_override_in_plain_mixin_is_not_registered():
     class ExampleAnimation(Animation):
         pass
 
@@ -363,14 +368,8 @@ def test_decorated_override_in_mixin():
     class ChildMobject(ExampleMobject):
         pass
 
-    assert ExampleAnimation(ExampleMobject()) == "mixin"
-    assert ExampleAnimation(ChildMobject()) == "mixin"
-
-    @ExampleAnimation.register_override(ExampleMobject)
-    def replacement(mobject):
-        return "replacement"
-
-    assert ExampleAnimation(ChildMobject()) == "replacement"
+    assert type(ExampleAnimation(ExampleMobject())) is ExampleAnimation
+    assert type(ExampleAnimation(ChildMobject())) is ExampleAnimation
 
 
 def test_registered_override_replacement_and_invalid_type():

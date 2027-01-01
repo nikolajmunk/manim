@@ -760,7 +760,8 @@ def override_animation(
 ) -> Callable[[Callable], Callable]:
     """Decorator used to mark methods as overrides for specific :class:`~.Animation` types.
 
-    Should only be used to decorate methods of classes derived from :class:`~.Mobject`.
+    Must decorate methods declared on classes derived from :class:`~.Mobject`;
+    methods inherited from plain mixins are not registered automatically.
     ``Animation`` overrides get inherited to subclasses of the ``Mobject`` who defined
     them. They don't override subclasses of the ``Animation`` they override.
     Overrides registered with this decorator and :meth:`~.Animation.register_override`

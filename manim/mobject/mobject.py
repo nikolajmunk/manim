@@ -345,44 +345,25 @@ class Mobject(Generic[M]):
         """Initializes animation overrides marked with the :func:`~.override_animation`
         decorator.
         """
-        overrides: dict[type[Animation], tuple[int, list[FunctionOverride]]] = {}
-        for method_name in dir(cls):
-            # Ignore dunder methods
+        overrides: dict[type[Animation], FunctionOverride] = {}
+        for method_name in cls.__dict__:
             if method_name.startswith("__"):
                 continue
 
             method = getattr(cls, method_name)
             if hasattr(method, "_override_animation"):
                 animation_class = method._override_animation
-                owner_index = next(
-                    (
-                        index
-                        for index, base in enumerate(cls.__mro__)
-                        if method_name in base.__dict__
-                    ),
-                    len(cls.__mro__),
-                )
-                previous = overrides.get(animation_class)
-                if previous is None or owner_index < previous[0]:
-                    overrides[animation_class] = (owner_index, [method])
-                elif owner_index == previous[0]:
-                    previous[1].append(method)
+                if animation_class in overrides:
+                    raise MultiAnimationOverrideException(
+                        f"The animation {animation_class.__name__} for "
+                        f"{cls.__name__} is overridden by more than one method: "
+                        f"{overrides[animation_class].__qualname__} and "
+                        f"{method.__qualname__}.",
+                    )
+                overrides[animation_class] = method
 
-        for animation_class, (_, methods) in overrides.items():
-            if len(methods) > 1:
-                raise MultiAnimationOverrideException(
-                    f"The animation {animation_class.__name__} for "
-                    f"{cls.__name__} is overridden by more than one method: "
-                    f"{methods[0].__qualname__} and {methods[1].__qualname__}.",
-                )
-
-        for animation_class, (owner_index, methods) in overrides.items():
-            registry = animation_class._animation_override_dispatcher.registry
-            # Do not freeze inherited registrations on the subclass.
-            if owner_index == 0 or not any(
-                base in registry for base in cls.__mro__[1 : owner_index + 1]
-            ):
-                cls.add_animation_override(animation_class, methods[0])
+        for animation_class, method in overrides.items():
+            cls.add_animation_override(animation_class, method)
 
     @classmethod
     def add_animation_override(
