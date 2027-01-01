@@ -11,8 +11,8 @@ __all__ = ["Animation", "Wait", "Add", "override_animation"]
 
 from collections.abc import Callable, Iterable, Sequence
 from copy import deepcopy
-from functools import partialmethod
-from typing import TYPE_CHECKING, Any, Self
+from functools import partialmethod, singledispatch
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 if TYPE_CHECKING:
     from manim.scene.scene import Scene
@@ -20,6 +20,12 @@ if TYPE_CHECKING:
 
 DEFAULT_ANIMATION_RUN_TIME: float = 1.0
 DEFAULT_ANIMATION_LAG_RATIO: float = 0.0
+
+_OverrideFunc = TypeVar("_OverrideFunc", bound=Callable[..., Any])
+
+
+def _no_animation_override(mobject: Mobject, *args: Any, **kwargs: Any) -> None:
+    return None
 
 
 class Animation:
@@ -101,6 +107,8 @@ class Animation:
 
     """
 
+    _animation_override_dispatcher = singledispatch(_no_animation_override)
+
     def __new__(
         cls,
         mobject: Mobject | None = None,
@@ -109,8 +117,8 @@ class Animation:
         **kwargs: Any,
     ) -> Self:
         if isinstance(mobject, Mobject) and use_override:
-            func = mobject.animation_override_for(cls)
-            if func is not None:
+            func = cls._animation_override_dispatcher.dispatch(type(mobject))
+            if func is not _no_animation_override:
                 anim = func(mobject, *args, **kwargs)
                 logger.debug(
                     f"The {cls.__name__} animation has been overridden for "
@@ -480,9 +488,56 @@ class Animation:
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
 
+        cls._animation_override_dispatcher = singledispatch(_no_animation_override)
         cls._original__init__ = cls.__init__
 
     _original__init__ = __init__  # needed if set_default() is called with no kwargs directly from Animation
+
+    @classmethod
+    def register_override(
+        cls, mobject_class: type[Mobject]
+    ) -> Callable[[_OverrideFunc], _OverrideFunc]:
+        """Register an override for this animation and a mobject type.
+
+        The override is also used for subclasses of ``mobject_class``, unless a more
+        specific override is registered. Registrations do not apply to subclasses of
+        this animation. Overrides declared with :func:`~.override_animation` use the
+        same registry. Registering the same mobject type again replaces its previous
+        override.
+        The override receives the mobject and the remaining constructor arguments.
+        Pass ``use_override=False`` to bypass overrides.
+
+        Parameters
+        ----------
+        mobject_class
+            The mobject type for which to override this animation.
+
+        Raises
+        ------
+        TypeError
+            If ``mobject_class`` is not a :class:`~.Mobject` subclass.
+
+        See Also
+        --------
+        :func:`~.override_animation`
+
+        Examples
+        --------
+        ::
+
+            class MySquare(Square):
+                pass
+
+
+            @FadeIn.register_override(MySquare)
+            def fade_in_square(square, **kwargs):
+                return Create(square, **kwargs)
+        """
+        if not isinstance(mobject_class, type) or not issubclass(
+            mobject_class, Mobject
+        ):
+            raise TypeError("Animation overrides must be registered for Mobject types.")
+        return cls._animation_override_dispatcher.register(mobject_class)
 
     @classmethod
     def set_default(cls, **kwargs: Any) -> None:
@@ -708,10 +763,15 @@ def override_animation(
     Should only be used to decorate methods of classes derived from :class:`~.Mobject`.
     ``Animation`` overrides get inherited to subclasses of the ``Mobject`` who defined
     them. They don't override subclasses of the ``Animation`` they override.
+    Overrides registered with this decorator and :meth:`~.Animation.register_override`
+    share a registry and are selected by mobject type, even if a subclass uses a
+    different method name. Shadowing an inherited method without decorating its
+    replacement does not remove its animation override.
 
     See Also
     --------
     :meth:`~.Mobject.add_animation_override`
+    :meth:`~.Animation.register_override`
 
     Parameters
     ----------

@@ -241,10 +241,6 @@ class Mobject(Generic[M]):
 
     original_id: str
     _original__init__: Callable[..., None]
-    animation_overrides: dict[
-        type[Animation],
-        FunctionOverride,
-    ] = {}
 
     @classmethod
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -256,7 +252,6 @@ class Mobject(Generic[M]):
             # What it overrides may compute what is drawn: draw it anew every frame.
             cls._drawn_from_fields = False
 
-        cls.animation_overrides = {}
         cls._add_intrinsic_animation_overrides()
         if "__init__" in cls.__dict__:
             # An __init__ that leaves a field unassigned raises when it returns.
@@ -346,33 +341,11 @@ class Mobject(Generic[M]):
         return self
 
     @classmethod
-    def animation_override_for(
-        cls,
-        animation_class: type[Animation],
-    ) -> FunctionOverride | None:
-        """Returns the function defining a specific animation override for this class.
-
-        Parameters
-        ----------
-        animation_class
-            The animation class for which the override function should be returned.
-
-        Returns
-        -------
-        Optional[Callable[[Mobject, ...], Animation]]
-            The function returning the override animation or ``None`` if no such animation
-            override is defined.
-        """
-        if animation_class in cls.animation_overrides:
-            return cls.animation_overrides[animation_class]
-
-        return None
-
-    @classmethod
     def _add_intrinsic_animation_overrides(cls) -> None:
         """Initializes animation overrides marked with the :func:`~.override_animation`
         decorator.
         """
+        overrides: dict[type[Animation], tuple[int, list[FunctionOverride]]] = {}
         for method_name in dir(cls):
             # Ignore dunder methods
             if method_name.startswith("__"):
@@ -381,7 +354,35 @@ class Mobject(Generic[M]):
             method = getattr(cls, method_name)
             if hasattr(method, "_override_animation"):
                 animation_class = method._override_animation
-                cls.add_animation_override(animation_class, method)
+                owner_index = next(
+                    (
+                        index
+                        for index, base in enumerate(cls.__mro__)
+                        if method_name in base.__dict__
+                    ),
+                    len(cls.__mro__),
+                )
+                previous = overrides.get(animation_class)
+                if previous is None or owner_index < previous[0]:
+                    overrides[animation_class] = (owner_index, [method])
+                elif owner_index == previous[0]:
+                    previous[1].append(method)
+
+        for animation_class, (_, methods) in overrides.items():
+            if len(methods) > 1:
+                raise MultiAnimationOverrideException(
+                    f"The animation {animation_class.__name__} for "
+                    f"{cls.__name__} is overridden by more than one method: "
+                    f"{methods[0].__qualname__} and {methods[1].__qualname__}.",
+                )
+
+        for animation_class, (owner_index, methods) in overrides.items():
+            registry = animation_class._animation_override_dispatcher.registry
+            # Do not freeze inherited registrations on the subclass.
+            if owner_index == 0 or not any(
+                base in registry for base in cls.__mro__[1 : owner_index + 1]
+            ):
+                cls.add_animation_override(animation_class, methods[0])
 
     @classmethod
     def add_animation_override(
@@ -391,7 +392,7 @@ class Mobject(Generic[M]):
     ) -> None:
         """Add an animation override.
 
-        This does not apply to subclasses.
+        This also applies to subclasses, unless a more specific override is registered.
 
         Parameters
         ----------
@@ -404,17 +405,16 @@ class Mobject(Generic[M]):
         Raises
         ------
         MultiAnimationOverrideException
-            If the overridden animation was already overridden.
+            If an override for the animation is already registered for this class.
         """
-        if animation_class not in cls.animation_overrides:
-            cls.animation_overrides[animation_class] = override_func
-        else:
+        previous = animation_class._animation_override_dispatcher.registry.get(cls)
+        if previous is not None:
             raise MultiAnimationOverrideException(
                 f"The animation {animation_class.__name__} for "
                 f"{cls.__name__} is overridden by more than one method: "
-                f"{cls.animation_overrides[animation_class].__qualname__} and "
-                f"{override_func.__qualname__}.",
+                f"{previous.__qualname__} and {override_func.__qualname__}.",
             )
+        animation_class.register_override(cls)(override_func)
 
     @classmethod
     def set_default(cls, **kwargs: Any) -> None:
