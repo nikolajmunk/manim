@@ -101,7 +101,7 @@ def test_differently_named_subclass_override():
 
 
 def test_multi_animation_override_exception():
-    previous_registrations = dict(AnimationA1._animation_override_dispatcher.registry)
+    previous_registrations = dict(AnimationA1._override_dispatcher.registry)
     with pytest.raises(MultiAnimationOverrideException):
 
         class MobjectWithDuplicateOverrides(Mobject):
@@ -113,9 +113,44 @@ def test_multi_animation_override_exception():
             def second(self):
                 return AnimationA3(self)
 
-    assert dict(AnimationA1._animation_override_dispatcher.registry) == (
-        previous_registrations
+    assert dict(AnimationA1._override_dispatcher.registry) == (previous_registrations)
+
+
+def test_decorated_override_does_not_replace_existing_registration():
+    class ExampleAnimation(Animation):
+        pass
+
+    class OtherAnimation(Animation):
+        pass
+
+    registered_classes = []
+
+    def existing_override(mobject):
+        return Animation(mobject)
+
+    class RegistrationMixin:
+        def __init_subclass__(cls, **kwargs):
+            super().__init_subclass__(**kwargs)
+            ExampleAnimation.register_override(cls)(existing_override)
+            registered_classes.append(cls)
+
+    with pytest.raises(MultiAnimationOverrideException):
+
+        class ExampleMobject(Mobject, RegistrationMixin):
+            @override_animation(OtherAnimation)
+            def other(self):
+                return Animation(self)
+
+            @override_animation(ExampleAnimation)
+            def conflicting(self):
+                return Animation(self)
+
+    registered_class = registered_classes[0]
+    assert (
+        ExampleAnimation._override_dispatcher.registry[registered_class]
+        is existing_override
     )
+    assert registered_class not in OtherAnimation._override_dispatcher.registry
 
 
 def test_multiple_inherited_overrides_follow_mro():
@@ -374,7 +409,7 @@ def test_shadowing_decorated_method_keeps_registered_override():
     assert ExampleAnimation(ChildMobject()).name == "parent"
 
 
-def test_programmatic_override_inherits_and_detects_duplicates():
+def test_programmatic_override_inherits():
     class ExampleAnimation(Animation):
         pass
 
@@ -387,11 +422,9 @@ def test_programmatic_override_inherits_and_detects_duplicates():
     def override(mobject):
         return Animation(mobject, name="programmatic")
 
-    ParentMobject.add_animation_override(ExampleAnimation, override)
+    ExampleAnimation.register_override(ParentMobject)(override)
     assert ExampleAnimation(ParentMobject()).name == "programmatic"
     assert ExampleAnimation(ChildMobject()).name == "programmatic"
-    with pytest.raises(MultiAnimationOverrideException):
-        ParentMobject.add_animation_override(ExampleAnimation, override)
 
 
 def test_decorated_override_in_plain_mixin_is_not_registered():

@@ -109,7 +109,7 @@ class Animation:
 
     """
 
-    _animation_override_dispatcher = singledispatch(_no_animation_override)
+    _override_dispatcher = singledispatch(_no_animation_override)
 
     def __new__(
         cls,
@@ -119,7 +119,7 @@ class Animation:
         **kwargs: Any,
     ) -> Self:
         if isinstance(mobject, Mobject) and use_override:
-            anim = cls._animation_override_dispatcher(mobject, *args, **kwargs)
+            anim = cls._override_dispatcher(mobject, *args, **kwargs)
             if anim is not _NO_ANIMATION_OVERRIDE:
                 if not isinstance(anim, Animation):
                     raise TypeError(
@@ -494,7 +494,7 @@ class Animation:
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
 
-        cls._animation_override_dispatcher = singledispatch(_no_animation_override)
+        cls._override_dispatcher = singledispatch(_no_animation_override)
         cls._original__init__ = cls.__init__
 
     _original__init__ = __init__  # needed if set_default() is called with no kwargs directly from Animation
@@ -503,11 +503,15 @@ class Animation:
     def register_override(
         cls, mobject_class: type[Mobject]
     ) -> Callable[[_OverrideFunc], _OverrideFunc]:
+        """Register an override for a mobject type and its subclasses.
+
+        A new registration replaces any existing override for the same type.
+        """
         if not isinstance(mobject_class, type) or not issubclass(
             mobject_class, Mobject
         ):
             raise TypeError("Animation overrides must be registered for Mobject types.")
-        return cls._animation_override_dispatcher.register(mobject_class)
+        return cls._override_dispatcher.register(mobject_class)
 
     @classmethod
     def set_default(cls, **kwargs: Any) -> None:

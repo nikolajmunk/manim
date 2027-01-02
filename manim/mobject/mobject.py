@@ -356,10 +356,15 @@ class Mobject(Generic[M]):
                 cls._check_duplicate_animation_override(
                     animation_class, overrides.get(animation_class), method
                 )
+                cls._check_duplicate_animation_override(
+                    animation_class,
+                    animation_class._override_dispatcher.registry.get(cls),
+                    method,
+                )
                 overrides[animation_class] = method
 
         for animation_class, method in overrides.items():
-            cls.add_animation_override(animation_class, method)
+            animation_class.register_override(cls)(method)
 
     @classmethod
     def _check_duplicate_animation_override(
@@ -374,18 +379,6 @@ class Mobject(Generic[M]):
                 f"{cls.__name__} is overridden by more than one method: "
                 f"{previous.__qualname__} and {override_func.__qualname__}.",
             )
-
-    @classmethod
-    def add_animation_override(
-        cls,
-        animation_class: type[Animation],
-        override_func: FunctionOverride,
-    ) -> None:
-        previous = animation_class._animation_override_dispatcher.registry.get(cls)
-        cls._check_duplicate_animation_override(
-            animation_class, previous, override_func
-        )
-        animation_class.register_override(cls)(override_func)
 
     @classmethod
     def set_default(cls, **kwargs: Any) -> None:
