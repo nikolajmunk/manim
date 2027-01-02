@@ -21,11 +21,13 @@ if TYPE_CHECKING:
 DEFAULT_ANIMATION_RUN_TIME: float = 1.0
 DEFAULT_ANIMATION_LAG_RATIO: float = 0.0
 
-_OverrideFunc = TypeVar("_OverrideFunc", bound=Callable[..., Any])
+_OverrideFunc = TypeVar("_OverrideFunc", bound=Callable[..., "Animation"])
+
+_NO_ANIMATION_OVERRIDE = object()
 
 
-def _no_animation_override(mobject: Mobject, *args: Any, **kwargs: Any) -> None:
-    return None
+def _no_animation_override(mobject: Mobject, *args: Any, **kwargs: Any) -> object:
+    return _NO_ANIMATION_OVERRIDE
 
 
 class Animation:
@@ -117,15 +119,19 @@ class Animation:
         **kwargs: Any,
     ) -> Self:
         if isinstance(mobject, Mobject) and use_override:
-            func = cls._animation_override_dispatcher.dispatch(type(mobject))
-            if func is not _no_animation_override:
-                anim = func(mobject, *args, **kwargs)
+            anim = cls._animation_override_dispatcher(mobject, *args, **kwargs)
+            if anim is not _NO_ANIMATION_OVERRIDE:
+                if not isinstance(anim, Animation):
+                    raise TypeError(
+                        f"The {cls.__name__} override for {type(mobject).__name__} "
+                        f"must return an Animation, got {type(anim).__name__}.",
+                    )
                 logger.debug(
                     f"The {cls.__name__} animation has been overridden for "
                     f"{type(mobject).__name__} mobjects. use_override = False can "
                     f" be used as keyword argument to prevent animation overriding.",
                 )
-                return anim  # type: ignore[no-any-return]
+                return anim  # type: ignore[return-value]
         return super().__new__(cls)
 
     def __init__(
@@ -757,7 +763,7 @@ class Add(Animation):
 
 def override_animation(
     animation_class: type[Animation],
-) -> Callable[[Callable], Callable]:
+) -> Callable[[_OverrideFunc], _OverrideFunc]:
     """Decorator used to mark methods as overrides for specific :class:`~.Animation` types.
 
     Must decorate methods declared on classes derived from :class:`~.Mobject`;
@@ -800,7 +806,7 @@ def override_animation(
 
     """
 
-    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+    def decorator(func: _OverrideFunc) -> _OverrideFunc:
         func._override_animation = animation_class  # type: ignore[attr-defined]
         return func
 

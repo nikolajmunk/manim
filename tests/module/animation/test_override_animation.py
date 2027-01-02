@@ -46,7 +46,10 @@ class MobjectA(Mobject):
 
     @override_animation(AnimationX)
     def anim_x(self, *args, **kwargs):
-        return args, kwargs
+        anim = AnimationA2(self)
+        anim.override_args = args
+        anim.override_kwargs = kwargs
+        return anim
 
 
 class MobjectB(MobjectA):
@@ -62,7 +65,7 @@ class MobjectC(MobjectB):
 class MobjectX(Mobject):
     @override_animation(AnimationB1)
     def animation(self):
-        return "Overridden"
+        return AnimationA2(self)
 
 
 def test_mobject_inheritance():
@@ -83,8 +86,8 @@ def test_arguments():
     kwargs = {"test": "manim", "keyword": 42, "arguments": []}
     animA = AnimationX(a, *args, **kwargs)
 
-    assert animA[0] == args
-    assert animA[1] == kwargs
+    assert animA.override_args == args
+    assert animA.override_kwargs == kwargs
 
 
 def test_differently_named_subclass_override():
@@ -104,11 +107,11 @@ def test_multi_animation_override_exception():
         class MobjectWithDuplicateOverrides(Mobject):
             @override_animation(AnimationA1)
             def first(self):
-                pass
+                return AnimationA2(self)
 
             @override_animation(AnimationA1)
             def second(self):
-                pass
+                return AnimationA3(self)
 
     assert dict(AnimationA1._animation_override_dispatcher.registry) == (
         previous_registrations
@@ -122,12 +125,12 @@ def test_multiple_inherited_overrides_follow_mro():
     class FirstMobject(Mobject):
         @override_animation(ExampleAnimation)
         def first(self):
-            return "first"
+            return Animation(self, name="first")
 
     class SecondMobject(Mobject):
         @override_animation(ExampleAnimation)
         def second(self):
-            return "second"
+            return Animation(self, name="second")
 
     class FirstThenSecond(FirstMobject, SecondMobject):
         pass
@@ -135,8 +138,8 @@ def test_multiple_inherited_overrides_follow_mro():
     class SecondThenFirst(SecondMobject, FirstMobject):
         pass
 
-    assert ExampleAnimation(FirstThenSecond()) == "first"
-    assert ExampleAnimation(SecondThenFirst()) == "second"
+    assert ExampleAnimation(FirstThenSecond()).name == "first"
+    assert ExampleAnimation(SecondThenFirst()).name == "second"
 
 
 def test_plain_mixin_override_does_not_replace_mobject_override():
@@ -146,12 +149,12 @@ def test_plain_mixin_override_does_not_replace_mobject_override():
     class OverrideMixin:
         @override_animation(ExampleAnimation)
         def mixin_override(self):
-            return "mixin"
+            return Animation(self, name="mixin")
 
     class BaseMobject(Mobject):
         @override_animation(ExampleAnimation)
         def base_override(self):
-            return "base"
+            return Animation(self, name="base")
 
     class MixinFirst(OverrideMixin, BaseMobject):
         pass
@@ -159,15 +162,15 @@ def test_plain_mixin_override_does_not_replace_mobject_override():
     class BaseFirst(BaseMobject, OverrideMixin):
         pass
 
-    assert ExampleAnimation(MixinFirst()) == "base"
-    assert ExampleAnimation(BaseFirst()) == "base"
+    assert ExampleAnimation(MixinFirst()).name == "base"
+    assert ExampleAnimation(BaseFirst()).name == "base"
 
 
 def test_animation_inheritance():
     x = MobjectX()
 
     assert type(AnimationA1(x)) is AnimationA1
-    assert AnimationB1(x) == "Overridden"
+    assert type(AnimationB1(x)) is AnimationA2
     assert type(AnimationC1(x)) is AnimationC1
 
 
@@ -185,18 +188,24 @@ def test_registered_override_dispatch_and_arguments():
     class ChildMobject(BaseMobject):
         pass
 
+    calls = []
+
     @ExampleAnimation.register_override(BaseMobject)
     def base_override(mobject, *args, **kwargs):
-        return mobject, args, kwargs
+        calls.append((mobject, args, kwargs))
+        return Animation(mobject, name="base")
 
     child = ChildMobject()
-    assert ExampleAnimation(child, 1, option=2) == (child, (1,), {"option": 2})
+    assert ExampleAnimation(child, 1, option=2).name == "base"
+    assert calls == [(child, (1,), {"option": 2})]
 
     @ExampleAnimation.register_override(ChildMobject)
     def child_override(mobject, *args, **kwargs):
-        return "child", mobject, args, kwargs
+        calls.append((mobject, args, kwargs))
+        return Animation(mobject, name="child")
 
-    assert ExampleAnimation(child, 1, option=2) == ("child", child, (1,), {"option": 2})
+    assert ExampleAnimation(child, 1, option=2).name == "child"
+    assert calls == [(child, (1,), {"option": 2}), (child, (1,), {"option": 2})]
     assert type(ExampleAnimation(Mobject())) is ExampleAnimation
     assert type(ExampleAnimation(child, use_override=False)) is ExampleAnimation
 
@@ -213,18 +222,18 @@ def test_registered_override_is_specific_to_animation_class():
 
     @ParentAnimation.register_override(ExampleMobject)
     def parent_override(mobject):
-        return "parent"
+        return Animation(mobject, name="parent")
 
     mob = ExampleMobject()
-    assert ParentAnimation(mobject=mob) == "parent"
+    assert ParentAnimation(mobject=mob).name == "parent"
     assert type(ChildAnimation(mob)) is ChildAnimation
 
     @ChildAnimation.register_override(ExampleMobject)
     def child_override(mobject):
-        return "child"
+        return Animation(mobject, name="child")
 
-    assert ParentAnimation(mob) == "parent"
-    assert ChildAnimation(mob) == "child"
+    assert ParentAnimation(mob).name == "parent"
+    assert ChildAnimation(mob).name == "child"
 
 
 def test_registered_override_for_animation_base_class():
@@ -233,9 +242,41 @@ def test_registered_override_for_animation_base_class():
 
     @Animation.register_override(ExampleMobject)
     def override(mobject):
-        return None
+        return AnimationA2(mobject)
 
-    assert Animation(ExampleMobject()) is None
+    assert type(Animation(ExampleMobject())) is AnimationA2
+
+
+@pytest.mark.parametrize("value", [None, "not an animation", 0])
+@pytest.mark.parametrize("decorated", [False, True])
+def test_invalid_override_result_raises_type_error(value, decorated):
+    class ExampleAnimation(Animation):
+        pass
+
+    calls = []
+
+    def invalid_override(mobject):
+        calls.append(mobject)
+        return value
+
+    class ExampleMobject(Mobject):
+        if decorated:
+            override = override_animation(ExampleAnimation)(invalid_override)
+
+    if not decorated:
+        ExampleAnimation.register_override(ExampleMobject)(invalid_override)
+
+    mob = ExampleMobject()
+    with pytest.raises(
+        TypeError,
+        match=f"ExampleAnimation override for ExampleMobject must return an "
+        f"Animation, got {type(value).__name__}",
+    ):
+        ExampleAnimation(mob)
+    assert calls == [mob]
+    assert type(ExampleAnimation(mob, use_override=False)) is ExampleAnimation
+    assert calls == [mob]
+    assert type(ExampleAnimation(Mobject())) is ExampleAnimation
 
 
 def test_registered_override_with_builtin_animations():
@@ -261,17 +302,17 @@ def test_registered_override_takes_precedence_when_more_specific():
     class LegacyMobject(Mobject):
         @override_animation(ExampleAnimation)
         def override(self):
-            return "legacy"
+            return Animation(self, name="legacy")
 
     class ChildMobject(LegacyMobject):
         pass
 
     @ExampleAnimation.register_override(ChildMobject)
     def registered_override(mobject):
-        return "registered"
+        return Animation(mobject, name="registered")
 
-    assert ExampleAnimation(LegacyMobject()) == "legacy"
-    assert ExampleAnimation(ChildMobject()) == "registered"
+    assert ExampleAnimation(LegacyMobject()).name == "legacy"
+    assert ExampleAnimation(ChildMobject()).name == "registered"
     assert (
         type(ExampleAnimation(ChildMobject(), use_override=False)) is ExampleAnimation
     )
@@ -284,17 +325,17 @@ def test_registered_override_replaces_inherited_legacy_override():
     class LegacyMobject(Mobject):
         @override_animation(ExampleAnimation)
         def override(self):
-            return "legacy"
+            return Animation(self, name="legacy")
 
     class ChildMobject(LegacyMobject):
         pass
 
     @ExampleAnimation.register_override(LegacyMobject)
     def replacement(mobject):
-        return "replacement"
+        return Animation(mobject, name="replacement")
 
-    assert ExampleAnimation(LegacyMobject()) == "replacement"
-    assert ExampleAnimation(ChildMobject()) == "replacement"
+    assert ExampleAnimation(LegacyMobject()).name == "replacement"
+    assert ExampleAnimation(ChildMobject()).name == "replacement"
 
 
 def test_decorated_override_takes_precedence_when_more_specific():
@@ -306,15 +347,15 @@ def test_decorated_override_takes_precedence_when_more_specific():
 
     @ExampleAnimation.register_override(ParentMobject)
     def parent_override(mobject):
-        return "registered"
+        return Animation(mobject, name="registered")
 
     class ChildMobject(ParentMobject):
         @override_animation(ExampleAnimation)
         def override(self):
-            return "decorated"
+            return Animation(self, name="decorated")
 
-    assert ExampleAnimation(ParentMobject()) == "registered"
-    assert ExampleAnimation(ChildMobject()) == "decorated"
+    assert ExampleAnimation(ParentMobject()).name == "registered"
+    assert ExampleAnimation(ChildMobject()).name == "decorated"
 
 
 def test_shadowing_decorated_method_keeps_registered_override():
@@ -324,13 +365,13 @@ def test_shadowing_decorated_method_keeps_registered_override():
     class ParentMobject(Mobject):
         @override_animation(ExampleAnimation)
         def override(self):
-            return "parent"
+            return Animation(self, name="parent")
 
     class ChildMobject(ParentMobject):
         def override(self):
             return "not registered"
 
-    assert ExampleAnimation(ChildMobject()) == "parent"
+    assert ExampleAnimation(ChildMobject()).name == "parent"
 
 
 def test_programmatic_override_inherits_and_detects_duplicates():
@@ -344,11 +385,11 @@ def test_programmatic_override_inherits_and_detects_duplicates():
         pass
 
     def override(mobject):
-        return "programmatic"
+        return Animation(mobject, name="programmatic")
 
     ParentMobject.add_animation_override(ExampleAnimation, override)
-    assert ExampleAnimation(ParentMobject()) == "programmatic"
-    assert ExampleAnimation(ChildMobject()) == "programmatic"
+    assert ExampleAnimation(ParentMobject()).name == "programmatic"
+    assert ExampleAnimation(ChildMobject()).name == "programmatic"
     with pytest.raises(MultiAnimationOverrideException):
         ParentMobject.add_animation_override(ExampleAnimation, override)
 
@@ -360,7 +401,7 @@ def test_decorated_override_in_plain_mixin_is_not_registered():
     class OverrideMixin:
         @override_animation(ExampleAnimation)
         def override(self):
-            return "mixin"
+            return Animation(self, name="mixin")
 
     class ExampleMobject(OverrideMixin, Mobject):
         pass
@@ -381,15 +422,15 @@ def test_registered_override_replacement_and_invalid_type():
 
     @ExampleAnimation.register_override(ExampleMobject)
     def first_override(mobject):
-        return "first"
+        return Animation(mobject, name="first")
 
     mob = ExampleMobject()
-    assert ExampleAnimation(mob) == "first"
+    assert ExampleAnimation(mob).name == "first"
 
     @ExampleAnimation.register_override(ExampleMobject)
     def second_override(mobject):
-        return "second"
+        return Animation(mobject, name="second")
 
-    assert ExampleAnimation(mob) == "second"
+    assert ExampleAnimation(mob).name == "second"
     with pytest.raises(TypeError, match="Mobject types"):
         ExampleAnimation.register_override(int)
