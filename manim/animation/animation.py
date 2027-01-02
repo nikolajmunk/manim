@@ -503,42 +503,6 @@ class Animation:
     def register_override(
         cls, mobject_class: type[Mobject]
     ) -> Callable[[_OverrideFunc], _OverrideFunc]:
-        """Register an override for this animation and a mobject type.
-
-        The override is also used for subclasses of ``mobject_class``, unless a more
-        specific override is registered. Registrations do not apply to subclasses of
-        this animation. Overrides declared with :func:`~.override_animation` use the
-        same registry. Registering the same mobject type again replaces its previous
-        override.
-        The override receives the mobject and the remaining constructor arguments.
-        Pass ``use_override=False`` to bypass overrides.
-
-        Parameters
-        ----------
-        mobject_class
-            The mobject type for which to override this animation.
-
-        Raises
-        ------
-        TypeError
-            If ``mobject_class`` is not a :class:`~.Mobject` subclass.
-
-        See Also
-        --------
-        :func:`~.override_animation`
-
-        Examples
-        --------
-        ::
-
-            class MySquare(Square):
-                pass
-
-
-            @FadeIn.register_override(MySquare)
-            def fade_in_square(square, **kwargs):
-                return Create(square, **kwargs)
-        """
         if not isinstance(mobject_class, type) or not issubclass(
             mobject_class, Mobject
         ):
@@ -764,48 +728,6 @@ class Add(Animation):
 def override_animation(
     animation_class: type[Animation],
 ) -> Callable[[_OverrideFunc], _OverrideFunc]:
-    """Decorator used to mark methods as overrides for specific :class:`~.Animation` types.
-
-    Must decorate methods declared on classes derived from :class:`~.Mobject`;
-    methods inherited from plain mixins are not registered automatically.
-    ``Animation`` overrides get inherited to subclasses of the ``Mobject`` who defined
-    them. They don't override subclasses of the ``Animation`` they override.
-    Overrides registered with this decorator and :meth:`~.Animation.register_override`
-    share a registry and are selected by mobject type, even if a subclass uses a
-    different method name. Shadowing an inherited method without decorating its
-    replacement does not remove its animation override.
-
-    See Also
-    --------
-    :meth:`~.Mobject.add_animation_override`
-    :meth:`~.Animation.register_override`
-
-    Parameters
-    ----------
-    animation_class
-        The animation to be overridden.
-
-    Returns
-    -------
-    Callable[[Callable], Callable]
-        The actual decorator. This marks the method as overriding an animation.
-
-    Examples
-    --------
-
-    .. manim:: OverrideAnimationExample
-
-        class MySquare(Square):
-            @override_animation(FadeIn)
-            def _fade_in_override(self, **kwargs):
-                return Create(self, **kwargs)
-
-        class OverrideAnimationExample(Scene):
-            def construct(self):
-                self.play(FadeIn(MySquare()))
-
-    """
-
     def decorator(func: _OverrideFunc) -> _OverrideFunc:
         func._override_animation = animation_class  # type: ignore[attr-defined]
         return func

@@ -353,17 +353,27 @@ class Mobject(Generic[M]):
             method = getattr(cls, method_name)
             if hasattr(method, "_override_animation"):
                 animation_class = method._override_animation
-                if animation_class in overrides:
-                    raise MultiAnimationOverrideException(
-                        f"The animation {animation_class.__name__} for "
-                        f"{cls.__name__} is overridden by more than one method: "
-                        f"{overrides[animation_class].__qualname__} and "
-                        f"{method.__qualname__}.",
-                    )
+                cls._check_duplicate_animation_override(
+                    animation_class, overrides.get(animation_class), method
+                )
                 overrides[animation_class] = method
 
         for animation_class, method in overrides.items():
             cls.add_animation_override(animation_class, method)
+
+    @classmethod
+    def _check_duplicate_animation_override(
+        cls,
+        animation_class: type[Animation],
+        previous: FunctionOverride | None,
+        override_func: FunctionOverride,
+    ) -> None:
+        if previous is not None:
+            raise MultiAnimationOverrideException(
+                f"The animation {animation_class.__name__} for "
+                f"{cls.__name__} is overridden by more than one method: "
+                f"{previous.__qualname__} and {override_func.__qualname__}.",
+            )
 
     @classmethod
     def add_animation_override(
@@ -371,30 +381,10 @@ class Mobject(Generic[M]):
         animation_class: type[Animation],
         override_func: FunctionOverride,
     ) -> None:
-        """Add an animation override.
-
-        This also applies to subclasses, unless a more specific override is registered.
-
-        Parameters
-        ----------
-        animation_class
-            The animation type to be overridden
-        override_func
-            The function returning an animation replacing the default animation. It gets
-            passed the parameters given to the animation constructor.
-
-        Raises
-        ------
-        MultiAnimationOverrideException
-            If an override for the animation is already registered for this class.
-        """
         previous = animation_class._animation_override_dispatcher.registry.get(cls)
-        if previous is not None:
-            raise MultiAnimationOverrideException(
-                f"The animation {animation_class.__name__} for "
-                f"{cls.__name__} is overridden by more than one method: "
-                f"{previous.__qualname__} and {override_func.__qualname__}.",
-            )
+        cls._check_duplicate_animation_override(
+            animation_class, previous, override_func
+        )
         animation_class.register_override(cls)(override_func)
 
     @classmethod
